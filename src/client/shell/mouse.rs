@@ -676,6 +676,48 @@ impl ClientShellState {
         }
     }
 
+    pub(super) fn handle_middle_click_with(
+        &mut self,
+        mouse: MouseEvent,
+        outcome: &mut ClientShellInput,
+        read_clipboard_text: impl FnOnce() -> Option<String>,
+    ) {
+        let point = (mouse.column, mouse.row);
+        let Some(hit) = self
+            .hits
+            .panes
+            .iter()
+            .find(|hit| super::contains(hit.inner_rect, point))
+            .cloned()
+        else {
+            return;
+        };
+        if hit.mouse_reporting {
+            self.push_pane_mouse_event(&hit, mouse, mouse.modifiers, outcome);
+            self.pane_mouse_gesture = Some(ClientPaneMouseGesture {
+                last_position: self.pane_mouse_position(&hit, mouse),
+                hit,
+                button: MouseButton::Middle,
+                stripped_modifiers: crossterm::event::KeyModifiers::empty(),
+                last_event: mouse,
+            });
+            return;
+        }
+        if self.mode != ClientShellMode::Terminal {
+            return;
+        }
+        let Some(text) = read_clipboard_text() else {
+            return;
+        };
+        if !self.prepare_committed_text(&text, outcome) {
+            super::push_target_event(
+                ClientInputTarget::Pane(hit.pane_id),
+                ClientPaneInputEvent::Paste(text),
+                outcome,
+            );
+        }
+    }
+
     /// Routes mouse input through overlays, shell controls, and pane interactions.
     ///
     /// Hit-test order determines which overlapping control receives the event;
@@ -2279,22 +2321,7 @@ impl ClientShellState {
                 }
             }
             MouseEventKind::Down(MouseButton::Middle) => {
-                if let Some(hit) = self
-                    .hits
-                    .panes
-                    .iter()
-                    .find(|hit| super::contains(hit.inner_rect, point) && hit.mouse_reporting)
-                    .cloned()
-                {
-                    self.push_pane_mouse_event(&hit, mouse, mouse.modifiers, outcome);
-                    self.pane_mouse_gesture = Some(ClientPaneMouseGesture {
-                        last_position: self.pane_mouse_position(&hit, mouse),
-                        hit,
-                        button: MouseButton::Middle,
-                        stripped_modifiers: crossterm::event::KeyModifiers::empty(),
-                        last_event: mouse,
-                    });
-                }
+                self.handle_middle_click_with(mouse, outcome, crate::platform::read_clipboard_text);
             }
             MouseEventKind::Up(MouseButton::Left | MouseButton::Middle)
             | MouseEventKind::Drag(MouseButton::Left | MouseButton::Middle) => {}

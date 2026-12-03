@@ -186,6 +186,84 @@ fn ctrl_click_routes_link_activation_through_endpoint_then_client_host() {
 }
 
 #[test]
+fn middle_click_pastes_clipboard_text_into_an_ordinary_pane() {
+    let mut state = ClientShellState::new(ClientShellConfig::from_config(&Config::default()));
+    state.set_snapshot(Box::new(snapshot()));
+    state.set_pane_surface(surface());
+    state.compose(106, 20).expect("pane frame");
+    let pane = state.hits.panes[0].clone();
+    state.selection = Some(crate::selection::Selection::anchor(
+        pane.pane_id.clone(),
+        0,
+        0,
+        pane.scroll,
+    ));
+    let mouse = MouseEvent {
+        kind: MouseEventKind::Down(MouseButton::Middle),
+        column: pane.inner_rect.x,
+        row: pane.inner_rect.y,
+        modifiers: KeyModifiers::empty(),
+    };
+    let mut outcome = ClientShellInput::default();
+    state.handle_middle_click_with(mouse, &mut outcome, || Some("clipboard text".into()));
+
+    assert!(outcome.repaint);
+    assert!(state.selection.is_none());
+    assert!(matches!(
+        &outcome.requests[..],
+        [ClientMessage::ClientShellPaneInput { pane_id, events }]
+            if pane_id == "pane_1"
+                && matches!(&events[..], [ClientPaneInputEvent::Paste(text)] if text == "clipboard text")
+    ));
+}
+
+#[test]
+fn middle_click_is_forwarded_when_the_pane_reports_mouse_input() {
+    let mut state = ClientShellState::new(ClientShellConfig::from_config(&Config::default()));
+    state.set_snapshot(Box::new(snapshot()));
+    let mut pane_surface = surface();
+    pane_surface.panes[0].mouse_reporting = true;
+    state.set_pane_surface(pane_surface);
+    state.compose(106, 20).expect("pane frame");
+    let pane = state.hits.panes[0].clone();
+    let mouse = MouseEvent {
+        kind: MouseEventKind::Down(MouseButton::Middle),
+        column: pane.inner_rect.x,
+        row: pane.inner_rect.y,
+        modifiers: KeyModifiers::empty(),
+    };
+    let clipboard_read = std::cell::Cell::new(false);
+    let mut outcome = ClientShellInput::default();
+    state.handle_middle_click_with(mouse, &mut outcome, || {
+        clipboard_read.set(true);
+        Some("clipboard text".into())
+    });
+
+    assert!(!clipboard_read.get());
+    assert!(matches!(
+        &outcome.requests[..],
+        [ClientMessage::ClientShellPaneInput { pane_id, events }]
+            if pane_id == "pane_1"
+                && matches!(
+                    &events[..],
+                    [ClientPaneInputEvent::Mouse {
+                        kind: crate::protocol::ClientMouseKind::Down(
+                            crate::protocol::ClientMouseButton::Middle
+                        ),
+                        ..
+                    }]
+                )
+    ));
+    assert!(matches!(
+        state.pane_mouse_gesture,
+        Some(ClientPaneMouseGesture {
+            button: MouseButton::Middle,
+            ..
+        })
+    ));
+}
+
+#[test]
 fn ctrl_click_without_a_link_replays_the_original_gesture() {
     let mut state = ClientShellState::new(ClientShellConfig::from_config(&Config::default()));
     state.set_snapshot(Box::new(snapshot()));
